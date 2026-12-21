@@ -1,0 +1,4 @@
+Abre README.md y sigue la guia docs/INSTALACION.md.
+Firmware en firmware/. Cuentos para la microSD en story-sd/Don/.
+No compartas certificados, tokens, configuraciones locales ni el .bin
+generado con tus claves. La URL de Sheets se escribe en el instalador.

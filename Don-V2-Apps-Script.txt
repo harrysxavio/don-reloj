@@ -1,0 +1,236 @@
+// Private demo Sheet. Tasks use B:H; the managed Fecha foco column is discovered by name.
+function doPost(e) {
+  try {
+    const raw = e && e.postData && e.postData.contents;
+    if (typeof raw !== 'string' || raw.length > 16000) return json_({ok:false,error:'invalid_request'});
+    let b;
+    try { b = JSON.parse(raw); } catch (_) { return json_({ok:false,error:'invalid_request'}); }
+    if (!b || typeof b !== 'object') return json_({ok:false,error:'invalid_request'});
+    const props = PropertiesService.getScriptProperties();
+    if (!tokenMatches_(props.getProperty('DON_GAS_TOKEN'),b.token)) return json_({ok:false,error:'unauthorized'});
+    if (b.action === 'ping') return json_({ok:true});
+    if (!['tasks','list','update','update_content','set_focus'].includes(b.action)) return json_({ok:false,error:'invalid_request'});
+    if (b.action === 'tasks' && (!validNewId_(b.id) ||
+        !validText_(b.name,200) || !validText_(b.description,1400) ||
+        !validAssignment_(b))) return json_({ok:false,error:'invalid_task'});
+    if ((b.action === 'update' || b.action === 'update_content') && (!validStoredId_(b.id) || !validAssignment_(b) ||
+        !['Pendiente','En curso','Hecha'].includes(b.state) || (b.action === 'update_content' &&
+        (!validText_(b.name,200) || typeof b.description !== 'string' || Array.from(b.description).length > 1400)))) return json_({ok:false,error:'invalid_task'});
+    if (b.action === 'set_focus' && (!validStoredId_(b.id) || typeof b.selected!=='boolean' ||
+        (b.focus_date!==undefined&&!validFocusDate_(b.focus_date)))) return json_({ok:false,error:'invalid_request'});
+    if (b.action === 'list' &&
+        ((b.offset !== undefined && (!Number.isSafeInteger(b.offset) || b.offset < 0)) ||
+         (b.limit !== undefined && (!Number.isInteger(b.limit) || b.limit < 1 || b.limit > 5)) ||
+         (b.mineHigh !== undefined && typeof b.mineHigh !== 'boolean') ||
+         (b.brief !== undefined && typeof b.brief !== 'boolean')))
+      return json_({ok:false,error:'invalid_request'});
+    const id = props.getProperty('DON_SHEET_ID');
+    if (!id) return json_({ok:false,error:'not_configured'});
+    const lock = LockService.getScriptLock();
+    if (!lock.tryLock(7000)) return json_({ok:false,error:'busy'});
+    try {
+      const sh = SpreadsheetApp.openById(id).getSheetByName('Tareas');
+      if (!sh) return json_({ok:false,error:'missing_sheet'});
+      const headers = ['Nombre','Descripción','Prioridad','Responsable','Fecha de creación','Estado','ID'];
+      if (!sh.getRange(5,2,1,7).getValues()[0].every((v,i)=>v===headers[i]))
+        return json_({ok:false,error:'wrong_headers'});
+      if (b.action === 'list') return json_(listTasks_(sh,b));
+      if (b.action === 'update' || b.action === 'update_content') return json_(updateTask_(sh,b));
+      if (b.action === 'set_focus') return json_(setFocus_(sh,b));
+      const bottom = Math.max(6,sh.getLastRow());
+      const ids = sh.getRange(6,8,bottom-5,1).getValues();
+      const match = ids.findIndex(r=>r[0]===b.id);
+      if (match>=0) {
+        const old = sh.getRange(match+6,2,1,4).getValues()[0];
+        const incoming=[b.name,b.description,b.priority,b.owner];
+        return json_(old.every((x,i)=>x===incoming[i]) ? {ok:true,id:b.id,destination:'sheets'} : {ok:false,error:'id_conflict'});
+      }
+      const row = bottom===6 && !ids[0][0] && !sh.getRange(6,2).getValue() ? 6 : bottom+1;
+      // USER_ENTERED formulas are never used. Apostrophe forces strings that could otherwise be read as formulas to text.
+      sh.getRange(row,2,1,7).setValues([[safeText_(b.name),safeText_(b.description),b.priority,b.owner,new Date(),'Pendiente',b.id]]);
+      SpreadsheetApp.flush();
+      return json_({ok:true,id:b.id,destination:'sheets'});
+    } finally { lock.releaseLock(); }
+  } catch (_) { return json_({ok:false,error:'sheet_unavailable'}); }
+}
+function validNewId_(id) { return typeof id === 'string' && /^DON-[a-f0-9]{16}$/.test(id); }
+function validStoredId_(id) { return validNewId_(id) || (typeof id === 'string' && /^DEMO-[0-9]{3}$/.test(id)); }
+function validAssignment_(b) { return ['Alta','Media','Baja'].includes(b.priority) && ['Yo','Analista'].includes(b.owner); }
+function focusToday_(date=new Date()) {
+  return Utilities.formatDate(date,'America/Santiago','yyyy-MM-dd');
+}
+function validFocusDate_(value) {
+  if(typeof value!=='string'||!/^\d{4}-\d{2}-\d{2}$/.test(value))return false;
+  const instant=new Date(value+'T00:00:00.000Z');
+  return Number.isFinite(instant.getTime())&&instant.toISOString().slice(0,10)===value;
+}
+function focusDate_(value) {
+  if(value instanceof Date && Number.isFinite(value.getTime()))return focusToday_(value);
+  return validFocusDate_(value)?value:'';
+}
+function focusColumn_(sh) {
+  const n=sh.getLastColumn()-8;
+  if(n<=0)return 0;
+  const headers=sh.getRange(5,9,1,n).getValues()[0];
+  const first=headers.indexOf('Fecha foco');
+  return first<0?0:headers.lastIndexOf('Fecha foco')!==first?-1:first+9;
+}
+function addFocusColumn_(sh) {
+  const max=sh.getMaxColumns();
+  // Refuse to repurpose a cell with a value or formula, even if I5 looks empty.
+  const col=max<9||sh.getRange(1,9,Math.max(5,sh.getLastRow()),1).isBlank()
+    ?9:Math.max(9,sh.getLastColumn()+1);
+  if(col>max)sh.insertColumnsAfter(max,col-max);
+  sh.getRange(5,col).setValue('Fecha foco');
+  return col;
+}
+function isFocusEligible_(owner,state) {
+  return typeof owner==='string'&&owner.trim()==='Yo'&&typeof state==='string'&&
+    /^(pendiente|en curso)$/i.test(state.trim());
+}
+function focusCount_(rows,values,today,except=-1) {
+  const active=new Set();
+  for(let i=0;i<rows.length;i++){
+    const [name,,,owner,,state,id]=rows[i];
+    if(i!==except&&validStoredId_(id)&&typeof name==='string'&&name.trim()&&
+       isFocusEligible_(owner,state)&&focusDate_(values[i]?.[0])===today)active.add(id);
+  }
+  return active.size;
+}
+function setFocus_(sh,b) {
+  const today=focusToday_();
+  if(b.focus_date!==undefined&&b.focus_date!==today)
+    return {ok:false,error:'focus_day_changed',focus_today:today};
+  const last=sh.getLastRow();
+  if(last<6)return {ok:false,error:'not_found'};
+  const rows=sh.getRange(6,2,last-5,7).getValues();
+  const i=rows.findIndex(r=>r[6]===b.id);
+  if(i<0)return {ok:false,error:'not_found'};
+  if(rows.some((r,j)=>j!==i&&r[6]===b.id))return {ok:false,error:'duplicate_id'};
+  const [name,,,owner,,state]=rows[i];
+  if(b.selected&&(!isFocusEligible_(owner,state)||typeof name!=='string'||!name.trim()))
+    return {ok:false,error:'focus_ineligible',focus_today:today};
+  let column=focusColumn_(sh);
+  if(column<0)return {ok:false,error:'focus_schema_conflict'};
+  const values=column?sh.getRange(6,column,last-5,1).getValues():[];
+  let value=focusDate_(values[i]?.[0]);
+  if(b.selected && value!==today) {
+    if(focusCount_(rows,values,today)>=5)return {ok:false,error:'focus_limit',focus_today:today};
+    if(!column)column=addFocusColumn_(sh);
+    const cell=sh.getRange(i+6,column);
+    cell.setNumberFormat('@');
+    cell.setValue(today);
+    SpreadsheetApp.flush();
+    value=today;
+  } else if(!b.selected && value===today) {
+    sh.getRange(i+6,column).clearContent();
+    SpreadsheetApp.flush();
+    value='';
+  }
+  return {ok:true,id:b.id,destination:'sheets',focus_date:value,focus_today:today};
+}
+
+function listTasks_(sh,b) {
+  const offset = b.offset ?? 0, limit = b.limit ?? 4, today=focusToday_();
+  const lastRow = sh.getLastRow();
+  if (lastRow < 6) return {ok:true,tasks:[],more:false,focus_today:today,content_edit:true};
+  const column=focusColumn_(sh);
+  const focused=column>0?sh.getRange(6,column,lastRow-5,1).getValues():[];
+  const ranks = {Alta:0,Media:1,Baja:2};
+  const seen = new Set();
+  const selected = [];
+  sh.getRange(6,2,lastRow-5,7).getValues().forEach((r,i)=>{
+    const [name,description,priority,owner,date,state,id] = r;
+    if (!validStoredId_(id) || seen.has(id)) return;
+    seen.add(id);
+    if (typeof name !== 'string' || !name.trim() || typeof priority !== 'string' ||
+        typeof owner !== 'string' || typeof state !== 'string') return;
+    const normalizedState = state.trim();
+    if (/^(hecha|completada|completa)$/i.test(normalizedState)) return;
+    if (b.mineHigh && (owner !== 'Yo' || priority !== 'Alta' || normalizedState !== 'Pendiente')) return;
+    const stamp = date instanceof Date ? date.getTime() : NaN;
+    const validDate = Number.isFinite(stamp);
+    selected.push({
+      rank:Object.prototype.hasOwnProperty.call(ranks,priority)? ranks[priority]:3,
+      stamp:validDate ? stamp : Infinity,
+      index:i,
+      task:{id,name:clipText_(name,200),description:b.brief?'':clipText_(description,1400),
+            priority:clipText_(priority,40),owner:clipText_(owner,40),state:clipText_(normalizedState,40),
+            created:validDate?date.toISOString():'',focus_date:focusDate_(focused[i]?.[0])}
+    });
+  });
+  selected.sort((a,b)=>a.rank-b.rank || (a.stamp === b.stamp ? 0 : a.stamp-b.stamp) || a.index-b.index);
+  return {ok:true,tasks:selected.slice(offset,offset+limit).map(x=>x.task),more:selected.length-offset>limit,focus_today:today,content_edit:true};
+}
+function updateTask_(sh,b) {
+  const lastRow = sh.getLastRow();
+  if (lastRow < 6) return {ok:false,error:'not_found'};
+  const ids = sh.getRange(6,8,lastRow-5,1).getValues();
+  const i = ids.findIndex(r=>r[0]===b.id);
+  if (i<0) return {ok:false,error:'not_found'};
+  if (ids.findIndex((r,j)=>j>i && r[0]===b.id)>=0) return {ok:false,error:'duplicate_id'};
+  const row = i+6;
+  const [priority,owner,,state] = sh.getRange(row,4,1,4).getValues()[0];
+  // A completed or reassigned task retains its date. Guard against resurrecting
+  // today's sixth focus mark by moving it back to active Yo.
+  if (!isFocusEligible_(owner,state)&&isFocusEligible_(b.owner,b.state)) {
+    const col=focusColumn_(sh);
+    if(col>0){
+      const today=focusToday_(),values=sh.getRange(6,col,lastRow-5,1).getValues();
+      if(focusDate_(values[i]?.[0])===today&&
+         focusCount_(sh.getRange(6,2,lastRow-5,7).getValues(),values,today,i)>=5)
+        return {ok:false,error:'focus_limit',focus_today:today};
+    }
+  }
+  const content=b.action==='update_content';
+  if(content){
+    const values=sh.getRange(row,2,1,2).getValues()[0];
+    if(values[0]!==b.name||values[1]!==b.description)
+      sh.getRange(row,2,1,2).setValues([[safeText_(b.name),safeText_(b.description)]]);
+  }
+  if (priority !== b.priority || owner !== b.owner) sh.getRange(row,4,1,2).setValues([[b.priority,b.owner]]);
+  if (state !== b.state) sh.getRange(row,7,1,1).setValues([[b.state]]);
+  // Flush before acknowledging; retries rewrite only fields that differ.
+  SpreadsheetApp.flush();
+  return {ok:true,id:b.id,destination:'sheets',state:b.state,...(content?{content_saved:true}:{})};
+}
+function tokenMatches_(a,b) {
+  const p=/^[a-f0-9]{48}$/;
+  if(typeof a!=='string'||typeof b!=='string'||!p.test(a)||!p.test(b)) return false;
+  let x=0;
+  for(let i=0;i<48;i++) x|=a.charCodeAt(i)^b.charCodeAt(i);
+  return x===0;
+}
+function validText_(s,n) { return typeof s==='string'&&s.trim().length>0&&Array.from(s).length<=n; }
+function clipText_(s,n) { return typeof s==='string' ? Array.from(s).slice(0,n).join('') : ''; }
+function json_(o) { return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON); }
+function safeText_(s) { return /^[=+@-]/.test(s) ? "'"+s : s; }
+
+
+// Manual, one-time setup before deploying V3.4. Does not change task cells.
+function prepararDon34() {
+  const properties=PropertiesService.getScriptProperties();
+  const id=properties.getProperty('DON_SHEET_ID');
+  if(!id)throw new Error('Falta DON_SHEET_ID en las propiedades.');
+  const lock=LockService.getScriptLock();
+  if(!lock.tryLock(7000))throw new Error('La hoja esta ocupada. Vuelve a ejecutar.');
+  try{
+    const sheet=SpreadsheetApp.openById(id).getSheetByName('Tareas');
+    if(!sheet||sheet.getRange(5,7).getValue()!=='Estado')throw new Error('No encontré Estado en Tareas!G5.');
+    if(focusColumn_(sheet)<0)throw new Error('Hay más de una columna Fecha foco.');
+    const range=sheet.getRange(6,7,sheet.getMaxRows()-5,1);
+    const rules=range.getDataValidations();
+    let changed=0;
+    for(let i=0;i<rules.length;i++){
+      const before=rules[i][0];
+      if(!before||before.getCriteriaType()!==SpreadsheetApp.DataValidationCriteria.VALUE_IN_LIST)continue;
+      const [options,dropdown]=before.getCriteriaValues();
+      if(!options.includes('Pendiente')||!options.includes('Hecha')||options.includes('En curso'))continue;
+      const values=options.slice();values.splice(values.indexOf('Hecha'),0,'En curso');
+      rules[i][0]=before.copy().requireValueInList(values,dropdown!==false).build();
+      changed++;
+    }
+    if(changed){range.setDataValidations(rules);SpreadsheetApp.flush();}
+    console.log(changed+' reglas de estado actualizadas.');
+  }finally{lock.releaseLock();}
+}

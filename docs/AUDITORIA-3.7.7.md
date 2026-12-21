@@ -1,0 +1,6 @@
+# Don 3.7.7 | Mi PC
+- Bluetooth LE: una solicitud autenticada por sesión; Windows inicia el muestreo solo al leer esa solicitud válida. Se entrega una foto de CPU, RAM y los top 3 cada 5 segundos. Sin Wi-Fi, HTTP, Apps Script, archivos ni órdenes remotas.
+- Configuración de 5, 10, 15, 20, 30, 45, 60 s, persistida en NVS; por defecto 20 s. Al abrir la pantalla, no hay anuncios ni conexión de este monitor. El reloj espera hasta 15 segundos si no aparece el PC. El cierre ocurre al terminar, salir, apagar la pantalla o cancelar.
+- El servicio reutiliza un enlace Windows autenticado y no altera los informes del teclado/mouse. Las lecturas se publican de forma atómica después de comprobar las siete partes y el número de sesión. Se ignoran partes tardías o cambiadas.
+- Pruebas de computadora: firmware ESP-IDF, recorrido y controles LVGL, cuatro envíos útiles en 20 s, parser de paquetes compartido, vigilancia de timeout, sesión única, cancelación y cierre. Se mantuvieron el instalador, datos en microSD y compatibilidad de los cuentos 3.7.6.
+- No se midió la duración de batería ni se probó el enlace RF con un reloj y Windows físicos. La medida de ahorro implementada es limitar la actividad de la función, no cambiar globalmente la política de energía de Don.

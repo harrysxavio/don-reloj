@@ -1,0 +1,17 @@
+__pycache__/
+*.pyc
+.venv/
+.env
+.env.*
+firmware/build/
+firmware/build-*/
+firmware/managed_components/
+firmware/sdkconfig.old
+**/don_config.h
+**/don_phone_pairing.h
+respaldo-local/
+*.elf
+*.map
+*.zip
+*.bin
+!firmware/components/don_picotts/pico/lang/*.bin

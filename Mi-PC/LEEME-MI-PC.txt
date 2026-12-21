@@ -1,0 +1,37 @@
+DON 3.7.7  |  MI PC (WINDOWS 10/11)
+Requisitos: Windows con Bluetooth LE activo, Python 3.10 o mas reciente,
+y el reloj ya actualizado. No requiere instalar un servicio ni ser admin.
+Si el PC de trabajo limita instalaciones o Bluetooth, respeta sus politicas.
+
+1) Empareja el reloj en Herramientas > Mando y mouse, con su codigo PIN.
+   Si ya lo usas como mando, prueba primero con esa vinculacion.
+2) En Don-Sheets\Mi-PC, ejecuta Iniciar-Mi-PC.cmd y dejalo abierto.
+   La primera vez necesita Internet para descargar psutil y Bleak.
+   Guarda un entorno de Python aislado en %LOCALAPPDATA%\DonPC.
+   Lo normal es que la ventana diga "Don PC listo".
+3) En el reloj abre Herramientas > Mi PC. Pulsa el boton de segundos
+   para elegir 5, 10, 15, 20, 30, 45 o 60. Luego pulsa Medir.
+4) A los 5 segundos de conectar recibes la primera lectura real. Cada
+   5 segundos llega otra. Por ejemplo, en 20 s recibes cuatro lecturas.
+   Toca Mas CPU o Mas RAM para cambiar la clasificacion.
+5) Al llegar al limite Don cierra su enlace de medicion. La pantalla deja
+   claro que los datos ya no estan en vivo. Detener, Volver o Power cortan
+   tambien la medicion. Para cerrar el programa en el PC, pulsa Ctrl+C.
+
+Si no hay respuesta:
+- Confirma que Windows tiene Bluetooth, que Don PC sigue abierto, y que
+  estas en la pantalla Mi PC (no dentro del mando o mousepad).
+- Solo si Windows no reconoce el servicio nuevo: quita "Don Mando" en
+  Windows; en el reloj usa Herramientas > Mando y mouse > Olvidar PC.
+  Vuelve a emparejar con el PIN. Esto no borra configuracion ni cuentos.
+- No necesitas Wi-Fi ni una cuenta online para medir tras la instalacion.
+- No hay funciones para cerrar programas ni modificar archivos.
+
+Los porcentajes de procesos se calculan sobre toda la capacidad de CPU.
+Se agrupan los procesos con el mismo nombre. La RAM por programa es una
+aproximacion de memoria residente y puede incluir memoria compartida; no
+sumes los tres valores para compararlos con la RAM total.
+
+DON 3.7.9: El boton Excel requiere actualizar el programa de Windows
+y volver a abrirlo. La medicion antigua sigue siendo compatible.
+Para configurar el script existente, sigue docs/INSTALACION.md y abre Configurar-Excel.cmd.
