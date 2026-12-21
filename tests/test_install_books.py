@@ -18,7 +18,7 @@ with tempfile.TemporaryDirectory() as name:
     (temp/"tools").mkdir()
     (temp/"tools"/"idf.py").touch()
     serial_app=temp/"don_waveshare.bin"
-    serial_app.write_bytes(b"\xe9"+bytes(1_000_000)+b"Don V3.7.10")
+    serial_app.write_bytes(b"\xe9"+bytes(1_000_000)+b"Don V3.7.10\0https://script.google.com/macros/s/TEST/exec\0"+b"0"*48+b"\0")
     m.secret=lambda _: "0"*48
     m.ping=lambda _: None
     m.check_list=lambda _: None

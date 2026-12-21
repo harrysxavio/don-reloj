@@ -29,3 +29,19 @@ for bad in ("https://example.com/", "http://script.googleusercontent.com/", "htt
         continue
     raise AssertionError(bad)
 print("Exact Apps Script URLs and redirect allowlist PASS")
+
+# A stale diagnostic binary must never reach device flashing.
+from tempfile import TemporaryDirectory
+with TemporaryDirectory() as tmp:
+    image = Path(tmp) / "don_waveshare.bin"
+    header = b"\xe9" + bytes(1_000_000) + b"Don V3.7.10\0"
+    sheets, phone = "1" * 48, "2" * 48
+    image.write_bytes(header)
+    try:
+        installer.check_compiled_configuration(image, sheets, None)
+    except ValueError as error:
+        assert "No se modifico el reloj" in str(error)
+    else:
+        raise AssertionError("credential-free image accepted for configured flash")
+    image.write_bytes(header + url.encode() + b"\0" + sheets.encode() + b"\0" + phone.encode() + b"\0")
+    installer.check_compiled_configuration(image, sheets, phone)

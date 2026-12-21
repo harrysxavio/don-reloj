@@ -93,6 +93,12 @@ def recheck_image(p, expected):
         raise ValueError("El binario no es la version esperada. No se modifico el reloj.")
     return data
 
+def check_compiled_configuration(app, token, phone_token):
+    image = recheck_image(app, b"Don V3.7.10")
+    expected = (URL, token, phone_token)
+    if any(value and value.encode("ascii") + b"\0" not in image for value in expected):
+        raise ValueError("El binario no contiene la configuracion esperada. No se modifico el reloj.")
+
 def backup_previous():
     image = BUILD / "don_waveshare.bin"
     if APP_344.exists() or not image.exists():
@@ -199,6 +205,7 @@ def main():
     backup_previous()
     phone_header = FIRMWARE / "main" / "don_phone_pairing.h"
     phone_created = False
+    phone_token = None
     if args.configurar_voz:
         if phone_header.exists():
             raise ValueError("Ya existe don_phone_pairing.h local; no se reemplazara.")
@@ -206,7 +213,6 @@ def main():
         with phone_header.open("x", encoding="ascii") as out:
             out.write(f'#pragma once\n#define DON_PHONE_TOKEN "{phone_token}"\n')
         phone_created = True
-        del phone_token
     try:
         with header.open("x", encoding="ascii") as out:
             out.write(f'#pragma once\n#define DON_API_URL "{URL}"\n#define DON_TOKEN "{token}"\n')
@@ -215,15 +221,14 @@ def main():
             phone_header.unlink(missing_ok=True)
         raise
     try:
-        del token
         print("Compilando Don para el ESP32-S3. La primera compilacion puede tardar.", flush=True)
-        subprocess.run([sys.executable, str(idf), "build"], cwd=FIRMWARE, check=True)
+        subprocess.run([sys.executable, str(idf), "reconfigure", "build"], cwd=FIRMWARE, check=True)
     finally:
         header.unlink(missing_ok=True)
         if phone_created:
             phone_header.unlink(missing_ok=True)
     app = application_path(BUILD)
-    recheck_image(app,b"Don V3.7.10")
+    check_compiled_configuration(app, token, phone_token)
     port=port_and_flash(app, "instalar Don" if args.primera_instalacion else "actualizar", first=args.primera_instalacion)
     if port:
         print("Don actualizado. No compartas build ni respaldo-local: contienen la clave.",flush=True)
