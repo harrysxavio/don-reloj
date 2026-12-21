@@ -278,7 +278,7 @@ def ui(html):
     text=html.decode("utf-8")
     if 'id="voicePanel"' not in text or text.count("</header>")!=1 or text.count("</script></body>")!=1:
         raise RuntimeError("Se requiere el piloto Don Voz compatible")
-    return text.replace("</header>","</header>"+PANEL,1).replace("</script></body>","\n"+SCRIPT+"</script></body>",1).encode()
+    return text.replace("</header>","</header>"+PANEL,1).replace("</script></body>","</script>\n<script>"+SCRIPT+"</script></body>",1).encode()
 
 def mount():
     VOICE.mount()
