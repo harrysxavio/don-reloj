@@ -369,7 +369,7 @@ def html_with_voice(html):
     if page.count(a) != 1 or page.count(b) != 1 or "don.reloj.asus.v1" not in page:
         raise RuntimeError("Este complemento requiere el piloto ASUS compatible")
     page = page.replace(a, "</header>"+PANEL+"<section", 1)
-    return page.replace(b, "\n"+VOICE_JS+b, 1).encode("utf-8")
+    return page.replace(b, "</script>\n<script>"+VOICE_JS+b, 1).encode("utf-8")
 
 def mount():
     BASE.HTML = html_with_voice(BASE.HTML)
