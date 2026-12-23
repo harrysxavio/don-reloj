@@ -5,7 +5,7 @@ Sin dependencias externas. Solo carpetas deliberadamente pobladas por el usuario
 import argparse
 import ast
 import datetime
-from decimal import Decimal, InvalidOperation, localcontext
+from decimal import Decimal, InvalidOperation, localcontext, ROUND_HALF_UP, ROUND_DOWN, ROUND_CEILING, ROUND_FLOOR
 import unicodedata
 from zoneinfo import ZoneInfo
 import importlib.util
@@ -197,11 +197,28 @@ def number_text(n):
     if not n.is_finite() or abs(n)>Decimal("1000000000000000"):raise ValueError("Resultado fuera del rango")
     return format(n.normalize(),"f")
 
+def calc_expression(query):
+    expr=norm(query).strip().strip("¿?").strip()
+    expr=re.sub(r"^(?:calcula|calcular|cuanto es|dame|redondea|redondear)\s+(?:el\s+)?","",expr).replace("×","*").replace("÷","/")
+    expr=re.sub(r"\bpor ciento\b","%",expr)
+    digits=None;rounding=ROUND_HALF_UP;label="redondeo al más cercano"
+    fmt=re.search(r"\s*(?:[,;]\s*)?(?:(truncad[oa]|redondead[oa] hacia arriba|redondead[oa] hacia abajo|redondead[oa])\s+)?(?:sin decimales|(?:a|con)\s+(\d{1,2})\s+decimales|al entero)\s*$",expr)
+    if fmt:
+        digits=int(fmt[2]) if fmt[2] is not None else 0
+        mode=fmt[1] or ""
+        if digits>8:raise ValueError("Usa entre 0 y 8 decimales")
+        if mode.startswith("trunc"):rounding=ROUND_DOWN;label="truncamiento"
+        elif mode.endswith("arriba"):rounding=ROUND_CEILING;label="redondeo hacia arriba"
+        elif mode.endswith("abajo"):rounding=ROUND_FLOOR;label="redondeo hacia abajo"
+        expr=expr[:fmt.start()].strip()
+    elif re.search(r"\btruncad[oa]\s*$",expr):
+        expr=re.sub(r"\s+truncad[oa]\s*$","",expr);digits=0;rounding=ROUND_DOWN;label="truncamiento"
+    expr=expr.replace(",",".")
+    return expr,digits,rounding,label
+
 def calculate(query):
     if not isinstance(query,str) or not 1<=len(query.strip())<=100:raise ValueError("Escribe una operación corta")
-    expr=norm(query).strip().strip("¿?").strip()
-    expr=re.sub(r"^(?:calcula|calcular|cuanto es)\s+","",expr).replace("×","*").replace("÷","/")
-    expr=expr.replace(",",".")
+    expr,digits,rounding,round_label=calc_expression(query)
     kind="Resultado"
     match=re.fullmatch(r"([+-]?\d+(?:\.\d+)?)\s*%\s*de\s*([+-]?\d+(?:\.\d+)?)",expr)
     variation=re.fullmatch(r"variacion(?: porcentual)?\s+de\s+([+-]?\d+(?:\.\d+)?)\s+a\s+([+-]?\d+(?:\.\d+)?)",expr)
@@ -228,7 +245,11 @@ def calculate(query):
         with localcontext() as ctx:
             ctx.prec=18
             value=calc(tree.body)
-            return {"result":number_text(value),"kind":kind,"formula":expr,"method":"Python Decimal · sin IA"}
+            exact=number_text(value)
+            if digits is None:return {"result":exact,"exact":exact,"kind":kind,"formula":expr,"method":"Python Decimal · sin IA"}
+            rounded=value.quantize(Decimal(1).scaleb(-digits),rounding=rounding)
+            output=format(rounded,"f")
+            return {"result":output,"exact":exact,"rounding":round_label,"digits":digits,"kind":kind,"formula":expr,"method":"Python Decimal · "+round_label+" · sin IA"}
     except (SyntaxError,ArithmeticError,InvalidOperation,RecursionError):raise ValueError("Operación inválida o división por cero")
 
 def task_rows(ia,path):
@@ -267,7 +288,12 @@ def route(mode,query):
     if mode!="auto":return mode
     q=norm(query).strip("¿? ")
     if re.match(r"^(?:comparar|compara)\b",q) and re.search(r"\b(?:vs\.?|versus|contra)\b",q):return "compare"
-    if re.match(r"^(?:calcula|calcular|variacion porcentual)\b|^cuanto es\s+[0-9(]",q) or re.fullmatch(r"[0-9.,()+*/%\-\s]+",q) or re.fullmatch(r"\d+(?:[.,]\d+)?\s*%\s*de\s*\d+(?:[.,]\d+)?",q):return "calc"
+    if re.match(r"^(?:calcula|calcular|variacion porcentual|redondea|redondear)\b|^cuanto es\s+(?:el\s+)?[0-9(]",q) or re.fullmatch(r"[0-9.,()+*/%\-\s]+",q) or re.match(r"^[+-]?\d+(?:[.,]\d+)?\s*(?:%|por ciento)\s+de\s+[+-]?\d",q):return "calc"
+    # A numeric arithmetic expression with a valid formatting suffix is still a calculation.
+    try:
+        expr,digits,_,_=calc_expression(q)
+        if digits is not None and re.fullmatch(r"[0-9.()+*/\-\s]+",expr):return "calc"
+    except ValueError:pass
     if re.search(r"\b(?:tareas|pendientes|prioridades)\b",q) and re.search(r"\b(?:cuantas|cuantos|listar|lista|muestra|ver|mis|analista|tengo|hoy)\b",q):return "tasks"
     return "search"
 
@@ -398,10 +424,10 @@ PANEL="""
 <section style="display:grid;gap:9px;padding:10px;border:1px solid var(--rim);border-radius:14px">
 <label>Herramienta<select id="toolMode"><option value="auto">Detectar automáticamente</option><option value="calc">Calcular</option><option value="tasks">Consultar tareas</option><option value="compare">Comparar fuentes</option><option value="search">Buscar documentación</option></select></label>
 <label>Consulta<textarea id="toolQuery" rows="3" maxlength="350" placeholder="Ej.: 15% de 200 o cuántas tareas pendientes tengo"></textarea></label>
-<label id="toolOtherLabel" hidden>Segundo tema<input id="toolOther" maxlength="350" placeholder="Documento o tema B"></label>
-<label>Biblioteca (si busca documentos)<select id="toolScope"><option value="datos">Datos y programación</option><option value="obra">Construcción y arquitectura</option><option value="personal">Personal</option><option value="referencias">Referencias generales</option></select></label>
+<label id="toolOtherLabel" style="display:none">Segundo tema<input id="toolOther" maxlength="350" placeholder="Documento o tema B"></label>
+<label id="toolScopeLabel">Biblioteca (si busca documentos)<select id="toolScope"><option value="datos">Datos y programación</option><option value="obra">Construcción y arquitectura</option><option value="personal">Personal</option><option value="referencias">Referencias generales</option></select></label>
 <button id="toolRun" class="primary" type="button">Consultar</button>
-<button id="toolCompareAI" type="button" disabled>Interpretar comparación con IA</button>
+<button id="toolCompareAI" type="button" disabled style="display:none">Interpretar comparación con IA</button>
 <p id="toolStatus" class="mut" aria-live="polite">Python y SQLite trabajan primero; Qwen solo si lo necesitas.</p><div id="toolResults" style="display:grid;gap:9px"></div><div id="toolAnalysis"></div>
 </section></details>
 <details id="followPanel" style="margin:0 4px 12px">
@@ -475,7 +501,7 @@ function noteCard(title,body){
 }
 function toolRender(d){
  tr.replaceChildren();ta.replaceChildren();compareReady=false;
- if(d.tool==='calc'){tr.append(noteCard(d.kind,d.result+(d.kind.includes('%')?' %':'')+' · '+d.formula));return;}
+ if(d.tool==='calc'){tr.append(noteCard(d.kind,d.result+(d.kind.includes('%')?' %':'')+' · '+d.formula+(d.rounding?' · Antes del redondeo: '+d.exact:'')));return;}
  if(d.tool==='tasks'){
    tr.append(noteCard(d.count+' tareas · '+d.scope,d.status+' · Alta '+d.counts.high+' · Media '+d.counts.medium+' · Baja '+d.counts.low));
    const priority={high:'Alta',medium:'Media',low:'Baja'},status={pending:'Pendiente',doing:'En curso',done:'Hecha'};
@@ -489,9 +515,14 @@ function toolRender(d){
  (d.hits||[]).forEach((h,i)=>tr.append(card(h,i)));
  if(!(d.hits||[]).length)tr.append(noteCard('Sin fuentes',d.message||'Prueba con otro término.'));
 }
-function invalidateTool(){compareReady=false;$('toolCompareAI').disabled=true;ta.replaceChildren();}
+function invalidateTool(){compareReady=false;$('toolCompareAI').disabled=true;$('toolCompareAI').style.display='none';ta.replaceChildren();}
 for(const id of ['toolMode','toolQuery','toolScope','toolOther'])$(id).addEventListener(id==='toolQuery'||id==='toolOther'?'input':'change',invalidateTool);
-$('toolMode').addEventListener('change',()=>{$('toolOtherLabel').hidden=$('toolMode').value!=='compare';});
+function toolLayout(){
+ const mode=$('toolMode').value;
+ $('toolOtherLabel').style.display=mode==='compare'?'':'none';
+ $('toolScopeLabel').style.display=['calc','tasks'].includes(mode)?'none':'';
+}
+$('toolMode').addEventListener('change',()=>{toolLayout();tr.replaceChildren();ts('Escribe una consulta.');});toolLayout();
 async function waitTool(key,status,field){
  if(!/^[A-Za-z0-9_-]{22}$/.test(key))throw new Error('Trabajo inválido');
  const start=Date.now();
@@ -504,16 +535,16 @@ async function waitTool(key,status,field){
  }throw new Error('Terminó la espera; conserva los datos originales.');
 }
 $('toolRun').onclick=async()=>{
- if(tb)return;tb=true;$('toolRun').disabled=true;invalidateTool();const sig=signatureTool();ts('Consultando ASUS…');
+ if(tb)return;tb=true;$('toolRun').disabled=true;invalidateTool();tr.replaceChildren();const sig=signatureTool();ts('Consultando ASUS…');
  try{const d=await api('/api/herramientas/consultar',toolData());if(sig!==signatureTool())return;toolRender(d);toolSig=sig;ts(d.method);}
  catch(e){ts(e.message);}
- finally{tb=false;$('toolRun').disabled=false;$('toolCompareAI').disabled=!compareReady;}
+ finally{tb=false;$('toolRun').disabled=false;$('toolCompareAI').disabled=!compareReady;$('toolCompareAI').style.display=compareReady?'':'none';}
 };
 $('toolCompareAI').onclick=async()=>{
  if(tb||!compareReady||toolSig!==signatureTool())return;tb=true;$('toolRun').disabled=true;$('toolCompareAI').disabled=true;const sig=signatureTool();
  try{const j=await api('/api/herramientas/comparar',toolData());const d=await waitTool(j.trabajo,ts,'comparacion');if(sig===signatureTool())ta.replaceChildren(noteCard('Interpretación de la IA',d.answer+' · Fuentes: '+(d.sources.join(', ')||'sin evidencia')));}
  catch(e){ts(e.message);}
- finally{tb=false;$('toolRun').disabled=false;$('toolCompareAI').disabled=!compareReady;}
+ finally{tb=false;$('toolRun').disabled=false;$('toolCompareAI').disabled=!compareReady;$('toolCompareAI').style.display=compareReady?'':'none';}
 };
 const fl=t=>$('followStatus').textContent=t;let fb=false;
 async function listFollow(){
@@ -620,4 +651,5 @@ def main():
     initialize();mount(ia);ia.BASE.main()
 
 if __name__=="__main__":main()
+
 
