@@ -1,0 +1,28 @@
+# Don Biblioteca — IA local eficiente
+## Estado
+Versión piloto: `33273ff16c4429881600dc9f4bbc823b646dbdc4`. Instalador con respaldo y rollback: `abdc8c554d4d6974296ef66d4a8f6791eaaf2992`. Requiere Don IA con foco diario. ASUS físico y reloj: pendientes de aceptación.
+
+## Arquitectura y decisión
+En el AMD A12 de Don-server, no introducir un agente que lea todo el disco ni que haga múltiples inferencias por petición. Flujo: interfaz → herramienta controlada Python → SQLite FTS5 → 3–5 fragmentos con ruta y líneas → síntesis opcional Qwen (una inferencia). Para resultados exactos no se carga el modelo. Tareas siguen en el SQLite existente y no se escriben desde la biblioteca.
+
+- Índice textual [SQLite FTS5](https://sqlite.org/fts5.html), BM25, unicode61 con diacríticos y búsqueda multilingüe literal. Actualización incremental por tamaño, mtime e inode. La ruta se pondera; las coincidencias se limitan a cinco fuentes y 1800 caracteres de extractos. Si una fuente cambia, desaparece o es enlace, no se sirve su versión antigua. Reindexado manual para no consumir CPU en reposo.
+- Qwen recibe tres fuentes, hasta 160 tokens de salida, referencias numéricas validadas y reglas de solo lectura. Una cita indica qué fragmento revisar, no prueba que cada afirmación del modelo sea correcta.
+- Herramientas de próxima etapa: selección explícita de ámbito, consulta de tareas y filtros, cálculo con operadores permitidos, comparación de dos fuentes; sin ejecutar shell, sin SQL arbitrario y sin actuaciones externas. Distinguir respuestas directas de interpretación por IA. Medir primero, no implementar un agente autónomo multi-turno en un equipo limitado.
+- Para consultas por similitud que fallen en FTS5, evaluar [FastEmbed](https://github.com/qdrant/fastembed) con un modelo multilingüe pequeño como [multilingual-e5-small](https://huggingface.co/intfloat/multilingual-e5-small), compatibilidad ONNX/CPU por verificar, y [sqlite-vec](https://github.com/asg017/sqlite-vec) como índice opcional. Híbrido solo si mejora recuperación y latencia en corpus real autorizado; conservar FTS para siglas e IDs. No incorporar modelos o dependencias antes de medir.
+- Para formatos adicionales, evaluar [MarkItDown](https://github.com/microsoft/markitdown) con dependencias mínimas y conversiones locales, no Azure ni LLM externo. [ripgrep](https://github.com/BurntSushi/ripgrep) es útil como diagnóstico de rutas/textos concretos, no como herramienta de acceso general del modelo.
+- LLM: usar tiempos medidos por etapas; comparar 1, 2 y 4 hilos (sin saturar Studio y Whisper), tokens por segundo y respuesta. [llama-bench](https://github.com/ggml-org/llama.cpp/tree/master/tools/llama-bench) es candidato si está disponible en la versión instalada. No mantener el proceso residente hasta demostrar que cargar el modelo es el cuello de botella. La salida breve y el enrutamiento determinista atacan la latencia de generación.
+
+## Datos
+`~/don-reloj-backend/conocimiento/{datos,obra,personal,referencias}`. Solo contenido que Harrys coloque y esté autorizado a consultar. El índice separado `indice-conocimiento/docs.sqlite3` contiene texto extraído, es privado y requiere igual protección que documentos originales. No indexar home/OneDrive/correos, claves, ocultos o enlaces simbólicos. Filtro de nombres sensibles es una precaución, no DLP; revisar documentos antes de colocarlos. Estas carpetas son ámbitos de consulta, no un sistema de cuentas o aislamiento entre personas. El piloto actual es de un único usuario autorizado.
+
+Formatos iniciales UTF-8: .md, .txt, .csv, .json, .sql y .py, máximo 512 KiB por archivo y 2500 archivos. PDF, DOCX, XLSX y OCR aún no soportados. No se ejecuta código de los archivos. No almacenar secretos. No descargar ni sincronizar los documentos en GitHub.
+
+## Instalación y uso
+Desde SSH al ASUS, descargar el instalador del commit indicado, ejecutarlo y comprobar el mensaje de servicio activo. Usa el mismo HTTPS privado y auth, y crea solo el drop-in 70 de Don. El instalador descarga los dos módulos fijados, valida Python y SQLite/FTS5, hace respaldo, monta cuatro capas HTML, reinicia y comprueba el HTTP 401 esperado. Si no arranca, restaura archivos y drop-in anteriores (conserva la base e índice).
+`python3 ~/don-reloj-backend/piloto-simulador/Don-Conocimiento-ASUS.py --indexar`
+`python3 ~/don-reloj-backend/piloto-simulador/Don-Conocimiento-ASUS.py --buscar "plazo de revisión" --carpeta referencias`
+En la web: Consultar mi biblioteca → elegir ámbito → Buscar fuentes → Analizar con IA local (opcional). Buscar de nuevo al cambiar consulta. Reindexar si se modifica el corpus; no se llama automáticamente al modelo. Todo sigue local.
+
+## Evidencia y gates
+Cinco pruebas unitarias del índice pasaron, con archivos temporales: acentos y ámbitos, actualización/eliminación, ocultos/enlaces y nombres sensibles, query y scope inválidos, límites. Prueba HTTP en SQLite real temporal + modelo simulado: autenticación, fuentes por ámbito, análisis sin resultado (no llama modelo), citas validadas, sin cambios en tareas. Cuatro scripts comprobados y botones ejecutados con DOM simulado, no navegador físico. Instalador probado con HOME y systemctl/curl simulados: éxito y rollback cuando HTTP falla.
+Benchmark sintético en equipo de prueba: 252 documentos pequeños, 0,057 s de indexación, mediana 1,52 ms sobre 40 consultas. No extrapolar a ASUS ni a corpus real. Verificar en el ASUS términos de prueba, fuentes y tiempos; medir con Qwen, confirmar calidad, después incorporar documentos reales autorizados. Sugerencias futuras deben ser evaluadas antes de activar embeddings, agentes o caché residente.
